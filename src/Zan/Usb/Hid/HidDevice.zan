@@ -6,10 +6,11 @@ using Zan.Usb;
 namespace Zan.Usb.Hid;
 
 // 跨平台 HID 设备高级客户端。
+[ThreadSafe]
 public class HidDevice : IDisposable {
-    private IHidTransport transport;
+    private readonly IHidTransport transport;
     private string devicePath = "";
-    private bool disposed = false;
+    private AtomicInt disposed = new AtomicInt(0);
 
     public HidDevice(IHidTransport transport = null) {
         this.transport = transport != null ? transport : new PlatformHidTransport();
@@ -22,10 +23,10 @@ public class HidDevice : IDisposable {
 
     public string TransportName { get { return this.transport.TransportName(); } }
     public string DevicePath { get { return this.devicePath; } }
-    public bool IsOpen { get { return !this.disposed && this.transport.IsOpen(); } }
+    public bool IsOpen { get { return this.disposed.Load() == 0 && this.transport.IsOpen(); } }
 
     public bool Open(string devicePath) {
-        if (this.disposed) { throw new UsbException(UsbError.NotOpen, "HidDevice has been disposed."); }
+        if (this.disposed.Load() != 0) { throw new UsbException(UsbError.NotOpen, "HidDevice has been disposed."); }
         bool ok = this.transport.Open(devicePath);
         if (ok) { this.devicePath = devicePath; }
         return ok;
@@ -56,17 +57,16 @@ public class HidDevice : IDisposable {
     }
 
     public void Close() {
-        if (!this.disposed) { this.transport.Close(); }
+        if (this.disposed.Load() == 0) { this.transport.Close(); }
     }
 
     public void Dispose() {
-        if (this.disposed) { return; }
-        this.disposed = true;
+        if (this.disposed.Exchange(1) != 0) { return; }
         this.transport.Close();
     }
 
     private void EnsureOpen() {
-        if (this.disposed || !this.transport.IsOpen()) {
+        if (this.disposed.Load() != 0 || !this.transport.IsOpen()) {
             throw new UsbException(UsbError.NotOpen, "HidDevice is not open.");
         }
     }
