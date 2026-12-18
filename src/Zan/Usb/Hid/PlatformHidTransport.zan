@@ -35,7 +35,7 @@ public class PlatformHidTransport : IHidTransport {
                     devices.Add(new UsbDeviceInfo(vendorId, productId, files[i], "", "HIDRaw Device"));
                 }
             }
-        } catch { }
+        } catch { /* best-effort: ignore optional file/probe read failure */ }
 #elif MACOS
         nint iokit = Interop.Load("/System/Library/Frameworks/IOKit.framework/IOKit");
         if (iokit != (nint)0) {
