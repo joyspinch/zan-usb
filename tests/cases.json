@@ -1,0 +1,7 @@
+{
+  "usb_hid_core": {
+    "arc": true,
+    "out": "tests/conformance/usb_hid_core.out",
+    "src": "tests/conformance/usb_hid_core.zan"
+  }
+}
