@@ -13,10 +13,12 @@ public class PlatformHidTransport : IHidTransport {
     private int posixFd = -1;
     private nint winHandle = (nint)0;
 
+    public const int MaxReportBytes = 65536;
+
     public string TransportName() {
 #if MACOS
         return "macOS.IOKit.HID";
-#elif LINUX
+#elif LINUX && !ANDROID && !OHOS
         return "Linux.hidraw";
 #elif WINDOWS
         return "Windows.HID";
@@ -27,7 +29,7 @@ public class PlatformHidTransport : IHidTransport {
 
     public List<UsbDeviceInfo> Enumerate(int vendorId = 0, int productId = 0) {
         List<UsbDeviceInfo> devices = new List<UsbDeviceInfo>();
-#if LINUX
+#if LINUX && !ANDROID && !OHOS
         try {
             List<string> files = Directory.GetFiles("/dev");
             for (int i = 0; i < files.Count; i = i + 1) {
@@ -65,7 +67,7 @@ public class PlatformHidTransport : IHidTransport {
         }
         lock (this.sync) {
             if (this.open) { throw new UsbException(UsbError.AlreadyOpen, "HID device already open."); }
-#if LINUX
+#if LINUX && !ANDROID && !OHOS
             nint libc = Interop.Load("libc.so.6");
             if (libc == (nint)0) { return false; }
             nint fnOpen = Interop.Symbol(libc, "open");
@@ -98,7 +100,7 @@ public class PlatformHidTransport : IHidTransport {
     public void Close() {
         lock (this.sync) {
             if (!this.open) { return; }
-#if LINUX
+#if LINUX && !ANDROID && !OHOS
             if (this.posixFd >= 0) {
                 nint libc = Interop.Load("libc.so.6");
                 if (libc != (nint)0) {
@@ -129,12 +131,15 @@ public class PlatformHidTransport : IHidTransport {
         lock (this.sync) {
             if (!this.open) { throw new UsbException(UsbError.NotOpen, "HID device is not open."); }
             int pLen = payload != null ? payload.Length : 0;
+            if (pLen > PlatformHidTransport.MaxReportBytes) {
+                throw new UsbException(UsbError.InvalidArgument, "HID report payload exceeds maximum size.");
+            }
             int total = 1 + pLen;
             nint buf = NativeMemory.Alloc(total);
             Marshal.WriteByte(buf, reportId);
             if (pLen > 0) { NativeMemory.Copy(buf + 1, (nint)payload, pLen); }
             int wrote = 0;
-#if LINUX
+#if LINUX && !ANDROID && !OHOS
             nint libc = Interop.Load("libc.so.6");
             if (libc != (nint)0) {
                 nint fnWrite = Interop.Symbol(libc, "write");
@@ -165,7 +170,8 @@ public class PlatformHidTransport : IHidTransport {
         lock (this.sync) {
             if (!this.open) { throw new UsbException(UsbError.NotOpen, "HID device is not open."); }
             int cap = maxBytes > 0 ? maxBytes : 64;
-#if LINUX
+            if (cap > PlatformHidTransport.MaxReportBytes) { cap = PlatformHidTransport.MaxReportBytes; }
+#if LINUX && !ANDROID && !OHOS
             nint libc = Interop.Load("libc.so.6");
             if (libc == (nint)0) { return new byte[0]; }
             nint fnPoll = Interop.Symbol(libc, "poll");
@@ -216,6 +222,9 @@ public class PlatformHidTransport : IHidTransport {
             nint fnSet = Interop.Symbol(hid, "HidD_SetFeature");
             if (fnSet == (nint)0) { return false; }
             int pLen = payload != null ? payload.Length : 0;
+            if (pLen > PlatformHidTransport.MaxReportBytes) {
+                throw new UsbException(UsbError.InvalidArgument, "HID feature report payload exceeds maximum size.");
+            }
             nint buf = NativeMemory.Alloc(1 + pLen);
             Marshal.WriteByte(buf, reportId);
             if (pLen > 0) { NativeMemory.Copy(buf + 1, (nint)payload, pLen); }
@@ -237,6 +246,7 @@ public class PlatformHidTransport : IHidTransport {
             nint fnGet = Interop.Symbol(hid, "HidD_GetFeature");
             if (fnGet == (nint)0) { return new byte[0]; }
             int cap = maxBytes > 1 ? maxBytes : 64;
+            if (cap > PlatformHidTransport.MaxReportBytes) { cap = PlatformHidTransport.MaxReportBytes; }
             nint buf = NativeMemory.Alloc(cap);
             NativeMemory.Fill(buf, 0, cap);
             Marshal.WriteByte(buf, reportId);
