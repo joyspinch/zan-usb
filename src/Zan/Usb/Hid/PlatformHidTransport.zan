@@ -104,7 +104,7 @@ public class PlatformHidTransport : IHidTransport {
             nint fnOpen = Interop.Symbol(libc, "open");
             if (fnOpen == (nint)0) { return false; }
             nint p = Marshal.StringToHGlobalUtf8(devicePath);
-            int fd = NativeMemory.InvokeWithCC<int>("c", fnOpen, p, 2 | 0x0800, 0); // O_RDWR | O_NONBLOCK
+            int fd = NativeMemory.InvokeVariadic<int>(fnOpen, 2, p, 2 | 0x0800, 0); // O_RDWR | O_NONBLOCK
             Marshal.FreeHGlobal(p);
             if (fd < 0) { return false; }
             this.posixFd = fd;
