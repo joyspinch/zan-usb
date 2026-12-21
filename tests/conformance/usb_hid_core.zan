@@ -2,13 +2,10 @@ using System;
 using System.Collections.Generic;
 using Zan.Usb;
 using Zan.Usb.Hid;
-using Zan.Usb.Testing;
 
 public class Program {
     public static int Main() {
         // 1. HID Report Descriptor 解析测试
-        // Usage Page (Vendor 0xFF00), Usage (0x01), Logical Min (0), Logical Max (255),
-        // Report ID (1), Report Size (8), Report Count (64), Input (Data,Var,Abs), Output (Data,Var,Abs), Feature
         byte[] rawDesc = new byte[22];
         rawDesc[0] = 0x06; rawDesc[1] = 0x00; rawDesc[2] = 0xFF; // Usage Page 0xFF00
         rawDesc[3] = 0x09; rawDesc[4] = 0x01;                    // Usage 0x01
@@ -23,12 +20,11 @@ public class Program {
         HidReportDescriptor desc = HidReportDescriptor.Parse(rawDesc);
         Console.WriteLine("desc=" + desc.UsagePage.ToString() + "|" + desc.LogicalMax.ToString() + "|" + desc.ReportSize.ToString() + "|" + desc.ReportCount.ToString() + "|" + desc.InputItemCount.ToString() + "|" + desc.OutputItemCount.ToString() + "|" + desc.FeatureItemCount.ToString());
 
-        // 2. Mock HID 枚举、输出/输入报告与 Feature Report 测试
-        MockHidTransport mock = new MockHidTransport(true);
-        List<UsbDeviceInfo> devs = HidDevice.Enumerate(0x0483, 0x5750, mock);
+        // 2. 离线仿真 HID 枚举、输出/输入报告与 Feature Report 测试
+        HidDevice hid = HidDevice.CreateSimulated(true);
+        List<UsbDeviceInfo> devs = hid.EnumerateDevices(0x0483, 0x5750);
         Console.WriteLine("enum=" + devs.Count.ToString() + "|" + devs[0].VidPidHex() + "|" + devs[0].Product);
 
-        HidDevice hid = new HidDevice(mock);
         bool opened = hid.Open(devs[0].Path);
         byte[] outPayload = new byte[3];
         outPayload[0] = 0xAA; outPayload[1] = 0xBB; outPayload[2] = 0xCC;
@@ -43,9 +39,10 @@ public class Program {
         hid.Dispose();
         Console.WriteLine("feature=" + (fSet ? "1" : "0") + "|" + fGet.Length.ToString() + "|" + (fGet[1] & 255).ToString() + "|" + (hid.IsOpen ? "1" : "0"));
 
-        // 3. 原生平台 HID 传输探测
-        PlatformHidTransport native = new PlatformHidTransport();
-        Console.WriteLine("native=" + (native.TransportName().Length > 0 ? "1" : "0"));
+        // 3. 原生平台 HID 门面探测
+        HidDevice native = new HidDevice();
+        Console.WriteLine("native=" + (native.TransportName.Length > 0 ? "1" : "0"));
+        native.Dispose();
         return 0;
     }
 }

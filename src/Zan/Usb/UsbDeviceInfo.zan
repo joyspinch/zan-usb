@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Zan.Usb;
 
 // USB / HID 设备描述信息。
@@ -35,11 +37,16 @@ public class UsbDeviceInfo {
     }
 
     private static string Hex4(int val) {
-        string digits = "0123456789ABCDEF";
         int v = val & 0xFFFF;
-        return digits.Substring((v >> 12) & 15, 1) +
-            digits.Substring((v >> 8) & 15, 1) +
-            digits.Substring((v >> 4) & 15, 1) +
-            digits.Substring(v & 15, 1);
+        byte[] buf = new byte[4];
+        int n0 = (v >> 12) & 15;
+        int n1 = (v >> 8) & 15;
+        int n2 = (v >> 4) & 15;
+        int n3 = v & 15;
+        buf[0] = (byte)(n0 < 10 ? 48 + n0 : 55 + n0);
+        buf[1] = (byte)(n1 < 10 ? 48 + n1 : 55 + n1);
+        buf[2] = (byte)(n2 < 10 ? 48 + n2 : 55 + n2);
+        buf[3] = (byte)(n3 < 10 ? 48 + n3 : 55 + n3);
+        return Encoding.UTF8.GetString(buf);
     }
 }
