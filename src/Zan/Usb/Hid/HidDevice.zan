@@ -26,9 +26,9 @@ public class HidDevice : IDisposable {
     private nint macDevice = (nint)0;
 
     // 离线仿真状态（仅 simulated == true 时启用）
-    private List<UsbDeviceInfo> simDevices;
-    private Queue<byte[]> simInputQueue;
-    private Dict<int, byte[]> simFeatures;
+    private List<UsbDeviceInfo> simDevices = new List<UsbDeviceInfo>();
+    private Queue<byte[]> simInputQueue = new Queue<byte[]>();
+    private Dict<int, byte[]>? simFeatures;
 
     public HidDevice() {
         this.simulated = false;
@@ -535,7 +535,7 @@ public class HidDevice : IDisposable {
             if (this.simulated) {
                 int key = reportId & 255;
                 byte[] val = new byte[0];
-                if (this.simFeatures.TryGetValue(key, out val)) {
+                if (this.simFeatures!.TryGetValue(key, out val)) {
                     return val;
                 }
                 return new byte[0];
