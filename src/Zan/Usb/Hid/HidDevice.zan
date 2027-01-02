@@ -109,7 +109,7 @@ public class HidDevice : IDisposable {
                     devices.Add(new UsbDeviceInfo(vendorId, productId, files[i], "", "HIDRaw Device"));
                 }
             }
-        } catch { /* best-effort: ignore optional file/probe read failure */ }
+        } catch (Exception catchEx) { Console.ErrorWriteLine("[HidDevice] " + catchEx.Message); }
 #elif MACOS
         nint iokit = Interop.Load("/System/Library/Frameworks/IOKit.framework/IOKit");
         nint cf = Interop.Load("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation");
@@ -166,6 +166,89 @@ public class HidDevice : IDisposable {
         } finally {
             if (fnClose != (nint)0) { NativeMemory.InvokeWithCC<int>("c", fnClose, mgr, 0); }
             if (fnRelease != (nint)0) { NativeMemory.InvokeWithCC<int>("c", fnRelease, mgr); }
+        }
+#elif WINDOWS
+        nint hid = Interop.Load("hid.dll");
+        nint setup = Interop.Load("setupapi.dll");
+        nint k32 = Interop.Load("kernel32.dll");
+        if (hid == (nint)0 || setup == (nint)0 || k32 == (nint)0) { return devices; }
+        nint fnGuid = Interop.Symbol(hid, "HidD_GetHidGuid");
+        nint fnAttrs = Interop.Symbol(hid, "HidD_GetAttributes");
+        nint fnGetDevs = Interop.Symbol(setup, "SetupDiGetClassDevsA");
+        nint fnEnum = Interop.Symbol(setup, "SetupDiEnumDeviceInterfaces");
+        nint fnDetail = Interop.Symbol(setup, "SetupDiGetDeviceInterfaceDetailA");
+        nint fnDestroy = Interop.Symbol(setup, "SetupDiDestroyDeviceInfoList");
+        nint fnCreate = Interop.Symbol(k32, "CreateFileA");
+        nint fnClose = Interop.Symbol(k32, "CloseHandle");
+        if (fnGuid == (nint)0 || fnGetDevs == (nint)0 || fnEnum == (nint)0 || fnDetail == (nint)0 || fnDestroy == (nint)0) {
+            return devices;
+        }
+        nint guidBuf = NativeMemory.Alloc(16);
+        if (guidBuf == (nint)0) { return devices; }
+        nint devInfo = (nint)0;
+        nint ifData = NativeMemory.Alloc(32);
+        nint reqSizeBuf = NativeMemory.Alloc(4);
+        try {
+            NativeMemory.Fill(guidBuf, 0, 16);
+            NativeMemory.InvokeWithCC<int>("c", fnGuid, guidBuf);
+            // DIGCF_PRESENT (0x02) | DIGCF_DEVICEINTERFACE (0x10) = 0x12
+            devInfo = NativeMemory.InvokeWithCC<nint>("c", fnGetDevs, guidBuf, (nint)0, (nint)0, 0x12);
+            if (devInfo == (nint)0 || devInfo == (nint)(-1) || ifData == (nint)0 || reqSizeBuf == (nint)0) {
+                return devices;
+            }
+            for (int idx = 0; idx < 1024; idx = idx + 1) {
+                NativeMemory.Fill(ifData, 0, 32);
+                Marshal.WriteInt32(ifData, 32);
+                int ok = NativeMemory.InvokeWithCC<int>("c", fnEnum, devInfo, (nint)0, guidBuf, idx, ifData);
+                if (ok == 0) { break; }
+                Marshal.WriteInt32(reqSizeBuf, 0);
+                NativeMemory.InvokeWithCC<int>("c", fnDetail, devInfo, ifData, (nint)0, 0, reqSizeBuf, (nint)0);
+                int reqSize = Marshal.ReadInt32(reqSizeBuf);
+                if (reqSize <= 8 || reqSize > 4096) { continue; }
+                nint detailBuf = NativeMemory.Alloc(reqSize);
+                if (detailBuf == (nint)0) { continue; }
+                try {
+                    NativeMemory.Fill(detailBuf, 0, reqSize);
+                    Marshal.WriteInt32(detailBuf, 8);
+                    int dok = NativeMemory.InvokeWithCC<int>("c", fnDetail, devInfo, ifData, detailBuf, reqSize, (nint)0, (nint)0);
+                    if (dok == 0) { continue; }
+                    string path = Marshal.PtrToStringUtf8(detailBuf + 4) ?? "";
+                    if (path.Length == 0) { continue; }
+                    int vid = 0;
+                    int pid = 0;
+                    if (fnCreate != (nint)0 && fnClose != (nint)0 && fnAttrs != (nint)0) {
+                        nint h = NativeMemory.InvokeWithCC<nint>("c", fnCreate, detailBuf + 4, 0, 3, (nint)0, 3, 0, (nint)0);
+                        if (h != (nint)0 && h != (nint)(-1)) {
+                            nint attrBuf = NativeMemory.Alloc(16);
+                            if (attrBuf != (nint)0) {
+                                try {
+                                    NativeMemory.Fill(attrBuf, 0, 16);
+                                    Marshal.WriteInt32(attrBuf, 12);
+                                    if (NativeMemory.InvokeWithCC<int>("c", fnAttrs, h, attrBuf) != 0) {
+                                        vid = ((int)Marshal.ReadInt16(attrBuf, 4)) & 0xFFFF;
+                                        pid = ((int)Marshal.ReadInt16(attrBuf, 6)) & 0xFFFF;
+                                    }
+                                } finally {
+                                    NativeMemory.Free(attrBuf);
+                                }
+                            }
+                            NativeMemory.InvokeWithCC<int>("c", fnClose, h);
+                        }
+                    }
+                    if (vendorId != 0 && vid != vendorId) { continue; }
+                    if (productId != 0 && pid != productId) { continue; }
+                    devices.Add(new UsbDeviceInfo(vid, pid, path, "", "Windows HID Device"));
+                } finally {
+                    NativeMemory.Free(detailBuf);
+                }
+            }
+        } finally {
+            if (devInfo != (nint)0 && devInfo != (nint)(-1)) {
+                NativeMemory.InvokeWithCC<int>("c", fnDestroy, devInfo);
+            }
+            if (reqSizeBuf != (nint)0) { NativeMemory.Free(reqSizeBuf); }
+            if (ifData != (nint)0) { NativeMemory.Free(ifData); }
+            NativeMemory.Free(guidBuf);
         }
 #endif
         return devices;
@@ -518,6 +601,26 @@ public class HidDevice : IDisposable {
             } finally {
                 NativeMemory.Free(buf);
             }
+#elif LINUX && !ANDROID && !OHOS
+            if (this.posixFd < 0) { return false; }
+            nint libc = Interop.Load("libc.so.6");
+            if (libc == (nint)0) { return false; }
+            nint fnIoctl = Interop.Symbol(libc, "ioctl");
+            if (fnIoctl == (nint)0) { return false; }
+            int total = 1 + pLen;
+            if (total > 16383) { return false; }
+            nint buf = NativeMemory.Alloc(total);
+            if (buf == (nint)0) { return false; }
+            try {
+                Marshal.WriteByte(buf, reportId);
+                if (pLen > 0) { NativeMemory.Copy(buf + 1, (nint)payload, pLen); }
+                // HIDIOCSFEATURE(len) = _IOC(_IOC_WRITE|_IOC_READ, 'H', 0x06, len)
+                long req = (long)(0xC0004806UL | (((ulong)total) << 16));
+                int rc = NativeMemory.InvokeVariadic<int>(fnIoctl, 2, this.posixFd, req, buf);
+                return rc >= 0;
+            } finally {
+                NativeMemory.Free(buf);
+            }
 #else
             return false;
 #endif
@@ -582,6 +685,29 @@ public class HidDevice : IDisposable {
                 int ok = NativeMemory.InvokeWithCC<int>("c", fnGet, this.winHandle, buf, cap);
                 byte[] res = new byte[ok != 0 ? cap : 0];
                 if (ok != 0) { NativeMemory.Copy((nint)res, buf, cap); }
+                return res;
+            } finally {
+                NativeMemory.Free(buf);
+            }
+#elif LINUX && !ANDROID && !OHOS
+            if (this.posixFd < 0) { return new byte[0]; }
+            nint libc = Interop.Load("libc.so.6");
+            if (libc == (nint)0) { return new byte[0]; }
+            nint fnIoctl = Interop.Symbol(libc, "ioctl");
+            if (fnIoctl == (nint)0) { return new byte[0]; }
+            int cap = maxBytes > 1 ? maxBytes : 64;
+            if (cap > 16383) { cap = 16383; }
+            nint buf = NativeMemory.Alloc(cap);
+            if (buf == (nint)0) { return new byte[0]; }
+            try {
+                NativeMemory.Fill(buf, 0, cap);
+                Marshal.WriteByte(buf, reportId);
+                // HIDIOCGFEATURE(len) = _IOC(_IOC_WRITE|_IOC_READ, 'H', 0x07, len)
+                long req = (long)(0xC0004807UL | (((ulong)cap) << 16));
+                int rc = NativeMemory.InvokeVariadic<int>(fnIoctl, 2, this.posixFd, req, buf);
+                int got = rc > 0 ? (rc > cap ? cap : rc) : 0;
+                byte[] res = new byte[got];
+                if (got > 0) { NativeMemory.Copy((nint)res, buf, got); }
                 return res;
             } finally {
                 NativeMemory.Free(buf);
